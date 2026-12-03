@@ -1,0 +1,278 @@
+"""Download hourly candles from Yahoo Finance."""
+import json
+import sys
+import urllib.error
+import urllib.parse
+import urllib.request
+from dataclasses import dataclass
+from datetime import date, datetime, timedelta, timezone, tzinfo
+from zoneinfo import ZoneInfo
+
+NY_TZ = ZoneInfo("America/New_York")
+CHART_URL = (
+    "https://query1.finance.yahoo.com/v8/finance/chart/"
+    "{symbol}?interval={interval}&range={period}"
+)
+
+# Short names we use in the bot -> Yahoo symbols
+SYMBOLS = {
+    "NQ": "NQ=F",
+    "BTC": "BTC-USD",
+    "DXY": "DX-Y.NYB",
+    "GOLD": "GC=F",
+}
+# Where each trading day starts -> (hour, timezone)
+DAY_START = {
+    "NQ": (18, NY_TZ),
+    "DXY": (18, NY_TZ),
+    "GOLD": (18, NY_TZ),
+    "BTC": (0, timezone.utc),  # alternative if it does not match your chart (0, NY_TZ)
+}
+
+@dataclass(frozen=True) # Immutable data class for one candle.
+class Candle:
+    """One candle. 'time' is the start of the candle, in New York time."""
+
+    time: datetime
+    open: float
+    high: float
+    low: float
+    close: float
+
+def fetch_candles(symbol: str, interval: str = "1h", period: str = "15d") -> list[Candle]:
+    """Download candles for one Yahoo symbol, oldest first."""
+    url = CHART_URL.format(
+        # safe="" also encodes characters like "=" in "NQ=F"
+        symbol=urllib.parse.quote(symbol, safe=""),
+        interval=interval,
+        period=period,
+    )
+    # Yahoo rejects requests without a browser-like User-Agent
+    request = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0"})
+    try:
+        with urllib.request.urlopen(request, timeout=15) as response:
+            data = json.loads(response.read().decode("utf-8"))
+    except urllib.error.URLError as error:
+        raise SystemExit(f"Could not download {symbol}: {error}") from None
+
+    try:
+        result = data["chart"]["result"][0]
+        timestamps = result["timestamp"]
+        quote = result["indicators"]["quote"][0]
+    except (KeyError, IndexError, TypeError):
+        raise SystemExit(f"Unexpected data for {symbol}") from None
+
+    candles = []
+    # Loop and zip the lists of timestamps and OHLC values.
+    for timestamp, open_price, high, low, close in zip(
+        timestamps, quote["open"], quote["high"], quote["low"], quote["close"]
+    ):
+        time = datetime.fromtimestamp(timestamp, tz=NY_TZ)
+        # Yahoo adds a live price point at the current time, skip it
+        if time.minute != 0 or time.second != 0:
+            continue
+
+        # Skip candles with missing values
+        if None in (open_price, high, low, close):
+            continue
+        candles.append(
+            Candle(
+                time=time,
+                open=open_price,
+                high=high,
+                low=low,
+                close=close,
+            )
+        )
+    return candles
+
+@dataclass(frozen=True)
+class Day:
+    """One trading day. 'day' is the date on which the day ends."""
+
+    day: date
+    open: float
+    high: float
+    low: float
+    close: float
+
+@dataclass(frozen=True)
+class Levels:
+    """Key levels, using the last completed day as 'previous day'."""
+
+    pdh: float
+    pdl: float
+    eq: float  # middle of the previous day range
+    pwh: float | None  # previous week high (None if we have no data)
+    pwl: float | None
+    adr5: float  # average daily range of the last 5 days
+
+
+def group_by_day(candles: list[Candle], start_hour: int, day_tz: tzinfo) -> list[Day]:
+    """Group candles into trading days, oldest first.
+
+    A day starts at 'start_hour' in 'day_tz' and is named after the date
+    on which it ends. Example, with start_hour=18, the Sunday 18:00
+    candle belongs to Monday.
+    """
+
+    shift = timedelta(hours=(24 - start_hour) % 24)
+    groups: dict[date, list[Candle]] = {}
+    for candle in candles:
+        label = (candle.time.astimezone(day_tz) + shift).date()
+        groups.setdefault(label, []).append(candle)
+
+    days = []
+    for label in sorted(groups):
+        group = groups[label]
+        days.append(
+            Day(
+                day=label,
+                open=group[0].open,
+                high=max(c.high for c in group),
+                low=min(c.low for c in group),
+                close=group[-1].close,
+            )
+        )
+    return days
+
+
+def week_key(day: Day) -> tuple[int, int]:
+    """(year, week number) of a day, to compare weeks."""
+    year, week, _ = day.day.isocalendar()
+    return year, week
+
+def compute_levels(completed: list[Day]) -> Levels:
+    """Compute levels. The last item of 'completed' is the previous day."""
+    previous = completed[-1]
+    last_five = completed[-5:]
+    adr5 = sum(d.high - d.low for d in last_five) / len(last_five)
+
+    # Previous week = the closest week before the week of 'previous'
+    earlier = [d for d in completed if week_key(d) < week_key(previous)]
+    pwh = pwl = None
+    if earlier:
+        last_week = [d for d in earlier if week_key(d) == week_key(earlier[-1])]
+        pwh = round(max(d.high for d in last_week), 2)
+        pwl = round(min(d.low for d in last_week), 2)
+
+    return Levels(
+        pdh=round(previous.high, 2),
+        pdl=round(previous.low, 2),
+        eq=round((previous.high + previous.low) / 2, 2),
+        pwh=pwh,
+        pwl=pwl,
+        adr5=round(adr5, 2),
+    )
+
+
+# CRT timeframes -> block length in hours
+CRT_TIMEFRAMES = {"D": 24, "12H": 12, "8H": 8, "4H": 4}
+
+@dataclass(frozen=True)
+class Bar:
+    """A block of candles (for example 4 hours). 'start' is its first hour."""
+
+    start: datetime
+    open: float
+    high: float
+    low: float
+    close: float
+
+@dataclass(frozen=True)
+class Crt:
+    """Result of comparing two bars. The range is the older bar (c1)."""
+
+    state: str  # sweep_high, sweep_low, sweep_both, inside, break_up, break_down
+    bias: str  # bullish, bearish or neutral
+    range_low: float
+    range_high: float
+    target: float | None  # None if no target is defined
+
+
+def group_by_block(candles: list[Candle], start_hour: int, day_tz: tzinfo, block_hours: int) -> list[Bar]:
+    """Group candles into blocks of 'block_hours' hours, oldest first.
+
+    Blocks are counted from the start of the trading day. With start_hour=18
+    the 4 hour blocks start at 18, 22, 02, 06, 10 and 14.
+    """
+
+    groups: dict[datetime, list[Candle]] = {}
+    for candle in candles:
+        local = candle.time.astimezone(day_tz)
+        hours_into_day = (local.hour - start_hour) % 24
+        block_start = local.replace(minute=0, second=0, microsecond=0) - timedelta(
+            hours=hours_into_day % block_hours
+        )
+        groups.setdefault(block_start, []).append(candle)
+    bars = []
+    for start in sorted(groups):
+        group = groups[start]
+        bars.append(
+            Bar(
+                start=start,
+                open=group[0].open,
+                high=max(c.high for c in group),
+                low=min(c.low for c in group),
+                close=group[-1].close,
+            )
+        )
+    return bars
+
+
+def classify_crt(c1: Bar, c2: Bar) -> Crt:
+    """Compare the last completed bar (c2) with the bar before it (c1).
+
+    c1 is the range. c2 can sweep the high or the low of c1 and then
+    close back inside the range. The target is the other side of c1.
+    """
+
+    swept_high = c2.high > c1.high
+    swept_low = c2.low < c1.low
+    closed_inside = c1.low <= c2.close <= c1.high
+
+    if closed_inside:
+        if swept_high and swept_low:
+            return Crt("sweep_both", "neutral", c1.low, c1.high, None)
+        if swept_high:
+            return Crt("sweep_high", "bearish", c1.low, c1.high, c1.low)
+        if swept_low:
+            return Crt("sweep_low", "bullish", c1.low, c1.high, c1.high)
+        return Crt("inside", "neutral", c1.low, c1.high, None)
+
+    # Closed outside the range -> no CRT, the price is breaking out
+    if c2.close > c1.high:
+        return Crt("break_up", "bullish", c1.low, c1.high, None)
+    return Crt("break_down", "bearish", c1.low, c1.high, None)
+
+
+def crt_by_timeframe(candles: list[Candle], start_hour: int, day_tz: tzinfo, mode: str) -> dict[str, Crt]:
+    """CRT result for each timeframe in CRT_TIMEFRAMES."""
+    result = {}
+    for label, hours in CRT_TIMEFRAMES.items():
+        bars = group_by_block(candles, start_hour, day_tz, hours)
+        # Same rule as the levels. "pre" ignores the bar in progress
+        completed = bars if mode == "close" else bars[:-1]
+        if len(completed) >= 2:
+            result[label] = classify_crt(completed[-2], completed[-1])
+    return result
+
+
+def main() -> None:
+    # "pre"   = before the NY open, previous day = yesterday
+    # "close" = end of the day, previous day = the day that just ended
+    mode = sys.argv[1] if len(sys.argv) > 1 else "pre"
+    for name, symbol in SYMBOLS.items():
+        start_hour, day_tz = DAY_START.get(name, (18, NY_TZ))
+        candles = fetch_candles(symbol)
+        days = group_by_day(candles, start_hour, day_tz)
+        completed = days if mode == "close" else days[:-1]
+        levels = compute_levels(completed)
+        print(f"{name} - previous day: {completed[-1].day}")
+        print(f"  PDH {levels.pdh}  PDL {levels.pdl}  EQ {levels.eq}")
+        print(f"  PWH {levels.pwh}  PWL {levels.pwl}  ADR5 {levels.adr5}")
+        for label, crt in crt_by_timeframe(candles, start_hour, day_tz, mode).items():
+            print(f"  CRT {label}: {crt.state} ({crt.bias}) target {crt.target}")
+
+if __name__ == "__main__":
+    main()
