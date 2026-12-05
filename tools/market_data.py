@@ -169,6 +169,7 @@ def compute_levels(completed: list[Day]) -> Levels:
 # CRT timeframes -> block length in hours
 CRT_TIMEFRAMES = {"D": 24, "12H": 12, "8H": 8, "4H": 4}
 
+
 @dataclass(frozen=True)
 class Bar:
     """A block of candles (for example 4 hours). 'start' is its first hour."""
@@ -178,6 +179,7 @@ class Bar:
     high: float
     low: float
     close: float
+
 
 @dataclass(frozen=True)
 class Crt:
@@ -258,9 +260,59 @@ def crt_by_timeframe(candles: list[Candle], start_hour: int, day_tz: tzinfo, mod
     return result
 
 
+# Sessions in NY time -> (start hour, end hour). End hour not included.
+SESSIONS = {"asia": (19, 0), "london": (2, 5)}
+
+
+@dataclass(frozen=True)
+class SessionRange:
+    """High and low of one session."""
+
+    high: float
+    low: float
+
+
+def session_range(candles: list[Candle], name: str, end_day: date) -> SessionRange | None:
+    """High and low of a session that ends on 'end_day' (NY date).
+
+    Example: for Asia and end_day=Thursday, the window is
+    Wednesday 19:00 to Thursday 00:00.
+    """
+    start_hour, end_hour = SESSIONS[name]
+    midnight = datetime.combine(end_day, datetime.min.time(), tzinfo=NY_TZ)
+    end = midnight + timedelta(hours=end_hour)
+    start = end - timedelta(hours=(end_hour - start_hour) % 24)
+
+    group = [c for c in candles if start <= c.time < end]
+    if not group:
+        return None
+    return SessionRange(
+        high=max(c.high for c in group),
+        low=min(c.low for c in group),
+    )
+
+
+@dataclass(frozen=True)
+class Sweep:
+    """What a session did against a high and a low."""
+
+    swept_high: bool  # went above the high
+    swept_low: bool  # went below the low
+
+
+def check_sweep(session: SessionRange | None, high: float, low: float) -> Sweep | None:
+    """Did the session go above 'high' or below 'low'?"""
+    if session is None:
+        return None
+    return Sweep(
+        swept_high=session.high > high,
+        swept_low=session.low < low,
+    )
+
+
 def main() -> None:
-    # "pre"   = before the NY open, previous day = yesterday
-    # "close" = end of the day, previous day = the day that just ended
+    # "pre"   -> before the NY open, previous day = yesterday
+    # "close" -> end of the day, previous day = the day that just ended
     mode = sys.argv[1] if len(sys.argv) > 1 else "pre"
     for name, symbol in SYMBOLS.items():
         start_hour, day_tz = DAY_START.get(name, (18, NY_TZ))
