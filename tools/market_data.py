@@ -166,6 +166,30 @@ def compute_levels(completed: list[Day]) -> Levels:
     )
 
 
+# Hours with no trading before the new day starts.
+# CME and ICE pause from 17:00 to 18:00 NY. BTC never stops.
+DAILY_BREAK = {"NQ": 1, "DXY": 1, "GOLD": 1}
+
+
+def day_close(day: Day, start_hour: int, day_tz: tzinfo, break_hours: int) -> datetime:
+    """When a trading day closes.
+
+    Example: the NQ day of Tuesday starts Monday 18:00
+    and closes Tuesday 17:00 (18:00 minus 1 hour of break).
+    """
+    midnight = datetime.combine(day.day, datetime.min.time(), tzinfo=day_tz)
+    # With start_hour=0 the day ends at midnight of the next date
+    end_hour = start_hour if start_hour > 0 else 24
+    return midnight + timedelta(hours=end_hour - break_hours)
+
+
+def completed_days(
+    days: list[Day], start_hour: int, day_tz: tzinfo, break_hours: int, now: datetime
+) -> list[Day]:
+    """Only the days that are already closed at 'now'."""
+    return [d for d in days if day_close(d, start_hour, day_tz, break_hours) <= now]
+
+
 # CRT timeframes -> block length in hours
 CRT_TIMEFRAMES = {"D": 24, "12H": 12, "8H": 8, "4H": 4}
 
@@ -314,17 +338,21 @@ def main() -> None:
     # "pre"   -> before the NY open, previous day = yesterday
     # "close" -> end of the day, previous day = the day that just ended
     mode = sys.argv[1] if len(sys.argv) > 1 else "pre"
+    # One clock for all assets, so they all use the same moment
+    now = datetime.now(timezone.utc)
     for name, symbol in SYMBOLS.items():
         start_hour, day_tz = DAY_START.get(name, (18, NY_TZ))
+        break_hours = DAILY_BREAK.get(name, 0)
         candles = fetch_candles(symbol)
         days = group_by_day(candles, start_hour, day_tz)
-        completed = days if mode == "close" else days[:-1]
+        completed = completed_days(days, start_hour, day_tz, break_hours, now)
         levels = compute_levels(completed)
         print(f"{name} - previous day: {completed[-1].day}")
         print(f"  PDH {levels.pdh}  PDL {levels.pdl}  EQ {levels.eq}")
         print(f"  PWH {levels.pwh}  PWL {levels.pwl}  ADR5 {levels.adr5}")
         for label, crt in crt_by_timeframe(candles, start_hour, day_tz, mode).items():
             print(f"  CRT {label}: {crt.state} ({crt.bias}) target {crt.target}")
+
 
 if __name__ == "__main__":
     main()
