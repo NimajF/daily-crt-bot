@@ -189,6 +189,14 @@ def completed_days(
     """Only the days that are already closed at 'now'."""
     return [d for d in days if day_close(d, start_hour, day_tz, break_hours) <= now]
 
+def in_break(candle: Candle, start_hour: int, day_tz: tzinfo, break_hours: int) -> bool:
+    """True if the candle is inside the daily break (no real trading).
+
+    Example: with start_hour=18 and break_hours=1, the 17:00 candle is in the break.
+    """
+    hours_before_start = (start_hour - candle.time.astimezone(day_tz).hour) % 24
+    return 0 < hours_before_start <= break_hours
+
 
 # CRT timeframes -> block length in hours
 CRT_TIMEFRAMES = {"D": 24, "12H": 12, "8H": 8, "4H": 4}
@@ -359,6 +367,8 @@ def main() -> None:
         start_hour, day_tz = DAY_START.get(name, (18, NY_TZ))
         break_hours = DAILY_BREAK.get(name, 0)
         candles = fetch_candles(symbol)
+        # Yahoo sometimes adds a flat candle inside the break (seen on DXY on Sunday)
+        candles = [c for c in candles if not in_break(c, start_hour, day_tz, break_hours)]
         days = group_by_day(candles, start_hour, day_tz)
         completed = completed_days(days, start_hour, day_tz, break_hours, now)
         levels = compute_levels(completed)
