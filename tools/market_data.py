@@ -246,6 +246,19 @@ def group_by_block(candles: list[Candle], start_hour: int, day_tz: tzinfo, block
     return bars
 
 
+def bar_close(bar: Bar, block_hours: int, start_hour: int, day_tz: tzinfo, break_hours: int) -> datetime:
+    """When a bar closes.
+
+    The last bar of each day closes early, at the daily break.
+    Example: the NQ 4H bar of 14:00 closes at 17:00, not 18:00.
+    """
+    end = bar.start + timedelta(hours=block_hours)
+    # Ends when the next day starts -> it is the last bar of the day
+    if end.astimezone(day_tz).hour == start_hour:
+        end -= timedelta(hours=break_hours)
+    return end
+
+
 def classify_crt(c1: Bar, c2: Bar) -> Crt:
     """Compare the last completed bar (c2) with the bar before it (c1).
 
@@ -272,13 +285,15 @@ def classify_crt(c1: Bar, c2: Bar) -> Crt:
     return Crt("break_down", "bearish", c1.low, c1.high, None)
 
 
-def crt_by_timeframe(candles: list[Candle], start_hour: int, day_tz: tzinfo, mode: str) -> dict[str, Crt]:
+def crt_by_timeframe(
+    candles: list[Candle], start_hour: int, day_tz: tzinfo, break_hours: int, now: datetime
+) -> dict[str, Crt]:
     """CRT result for each timeframe in CRT_TIMEFRAMES."""
     result = {}
     for label, hours in CRT_TIMEFRAMES.items():
         bars = group_by_block(candles, start_hour, day_tz, hours)
-        # Same rule as the levels. "pre" ignores the bar in progress
-        completed = bars if mode == "close" else bars[:-1]
+        # Same rule as the days. Only bars that are already closed
+        completed = [b for b in bars if bar_close(b, hours, start_hour, day_tz, break_hours) <= now]
         if len(completed) >= 2:
             result[label] = classify_crt(completed[-2], completed[-1])
     return result
@@ -335,8 +350,8 @@ def check_sweep(session: SessionRange | None, high: float, low: float) -> Sweep 
 
 
 def main() -> None:
-    # "pre"   -> before the NY open, previous day = yesterday
-    # "close" -> end of the day, previous day = the day that just ended
+    # "pre" or "close". The clock decides which days and bars are closed.
+    # The mode will only choose what goes in the message (Part 5C).
     mode = sys.argv[1] if len(sys.argv) > 1 else "pre"
     # One clock for all assets, so they all use the same moment
     now = datetime.now(timezone.utc)
@@ -350,7 +365,7 @@ def main() -> None:
         print(f"{name} - previous day: {completed[-1].day}")
         print(f"  PDH {levels.pdh}  PDL {levels.pdl}  EQ {levels.eq}")
         print(f"  PWH {levels.pwh}  PWL {levels.pwl}  ADR5 {levels.adr5}")
-        for label, crt in crt_by_timeframe(candles, start_hour, day_tz, mode).items():
+        for label, crt in crt_by_timeframe(candles, start_hour, day_tz, break_hours, now).items():
             print(f"  CRT {label}: {crt.state} ({crt.bias}) target {crt.target}")
 
 
