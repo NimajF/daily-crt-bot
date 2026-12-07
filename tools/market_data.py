@@ -4,7 +4,7 @@ import sys
 import urllib.error
 import urllib.parse
 import urllib.request
-from dataclasses import dataclass
+from dataclasses import dataclass, asdict
 from datetime import date, datetime, timedelta, timezone, tzinfo
 from zoneinfo import ZoneInfo
 
@@ -273,24 +273,25 @@ def classify_crt(c1: Bar, c2: Bar) -> Crt:
     c1 is the range. c2 can sweep the high or the low of c1 and then
     close back inside the range. The target is the other side of c1.
     """
-
+    low = round(c1.low, 2)
+    high = round(c1.high, 2)
     swept_high = c2.high > c1.high
     swept_low = c2.low < c1.low
     closed_inside = c1.low <= c2.close <= c1.high
 
     if closed_inside:
         if swept_high and swept_low:
-            return Crt("sweep_both", "neutral", c1.low, c1.high, None)
+            return Crt("sweep_both", "neutral", low, high, None)
         if swept_high:
-            return Crt("sweep_high", "bearish", c1.low, c1.high, c1.low)
+            return Crt("sweep_high", "bearish", low, high, low)
         if swept_low:
-            return Crt("sweep_low", "bullish", c1.low, c1.high, c1.high)
-        return Crt("inside", "neutral", c1.low, c1.high, None)
+            return Crt("sweep_low", "bullish", low, high, high)
+        return Crt("inside", "neutral", low, high, None)
 
     # Closed outside the range -> no CRT, the price is breaking out
     if c2.close > c1.high:
-        return Crt("break_up", "bullish", c1.low, c1.high, None)
-    return Crt("break_down", "bearish", c1.low, c1.high, None)
+        return Crt("break_up", "bullish", low, high, None)
+    return Crt("break_down", "bearish", low, high, None)
 
 
 def crt_by_timeframe(
@@ -357,27 +358,39 @@ def check_sweep(session: SessionRange | None, high: float, low: float) -> Sweep 
     )
 
 
+
+def build_asset(name: str, symbol: str, now: datetime) -> dict:
+    """All the data for one asset, ready to turn into JSON."""
+    start_hour, day_tz = DAY_START.get(name, (18, NY_TZ))
+    break_hours = DAILY_BREAK.get(name, 0)
+    candles = fetch_candles(symbol)
+    # Yahoo sometimes adds a flat candle inside the break (seen on DXY on Sunday)
+    candles = [c for c in candles if not in_break(c, start_hour, day_tz, break_hours)]
+    days = group_by_day(candles, start_hour, day_tz)
+    completed = completed_days(days, start_hour, day_tz, break_hours, now)
+    crt = crt_by_timeframe(candles, start_hour, day_tz, break_hours, now)
+    last = candles[-1]
+    return {
+        "previous_day": completed[-1].day.isoformat(),
+        "price": round(last.close, 2),
+        "price_time": last.time.isoformat(),
+        "levels": asdict(compute_levels(completed)),
+        "crt": {label: asdict(result) for label, result in crt.items()},
+    }
+
+
 def main() -> None:
     # "pre" or "close". The clock decides which days and bars are closed.
     # The mode will only choose what goes in the message (Part 5C).
     mode = sys.argv[1] if len(sys.argv) > 1 else "pre"
     # One clock for all assets, so they all use the same moment
     now = datetime.now(timezone.utc)
-    for name, symbol in SYMBOLS.items():
-        start_hour, day_tz = DAY_START.get(name, (18, NY_TZ))
-        break_hours = DAILY_BREAK.get(name, 0)
-        candles = fetch_candles(symbol)
-        # Yahoo sometimes adds a flat candle inside the break (seen on DXY on Sunday)
-        candles = [c for c in candles if not in_break(c, start_hour, day_tz, break_hours)]
-        days = group_by_day(candles, start_hour, day_tz)
-        completed = completed_days(days, start_hour, day_tz, break_hours, now)
-        levels = compute_levels(completed)
-        print(f"{name} - previous day: {completed[-1].day}")
-        print(f"  PDH {levels.pdh}  PDL {levels.pdl}  EQ {levels.eq}")
-        print(f"  PWH {levels.pwh}  PWL {levels.pwl}  ADR5 {levels.adr5}")
-        for label, crt in crt_by_timeframe(candles, start_hour, day_tz, break_hours, now).items():
-            print(f"  CRT {label}: {crt.state} ({crt.bias}) target {crt.target}")
-
+    report = {
+        "mode": mode,
+        "generated_at": now.astimezone(NY_TZ).isoformat(),
+        "assets": {name: build_asset(name, symbol, now) for name, symbol in SYMBOLS.items()},
+    }
+    print(json.dumps(report, indent=2))
 
 if __name__ == "__main__":
     main()
