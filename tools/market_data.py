@@ -312,15 +312,24 @@ def crt_by_timeframe(
 SESSIONS = {"asia": (19, 0), "london": (2, 5)}
 
 
+def session_day(now: datetime) -> date:
+    """NY date of the trading day in progress. It starts at 18:00 NY.
+
+    Example: Monday 20:00 NY -> Tuesday. Tuesday 09:00 NY -> Tuesday.
+    """
+    return (now.astimezone(NY_TZ) + timedelta(hours=6)).date()
+
+
 @dataclass(frozen=True)
 class SessionRange:
     """High and low of one session."""
 
     high: float
     low: float
+    complete: bool  # False if the session is still in progress
 
 
-def session_range(candles: list[Candle], name: str, end_day: date) -> SessionRange | None:
+def session_range(candles: list[Candle], name: str, end_day: date, now: datetime) -> SessionRange | None:
     """High and low of a session that ends on 'end_day' (NY date).
 
     Example: for Asia and end_day=Thursday, the window is
@@ -335,8 +344,9 @@ def session_range(candles: list[Candle], name: str, end_day: date) -> SessionRan
     if not group:
         return None
     return SessionRange(
-        high=max(c.high for c in group),
-        low=min(c.low for c in group),
+        high=round(max(c.high for c in group), 2),
+        low=round(min(c.low for c in group), 2),
+        complete=end <= now,
     )
 
 
@@ -358,6 +368,35 @@ def check_sweep(session: SessionRange | None, high: float, low: float) -> Sweep 
     )
 
 
+def to_dict(obj) -> dict | None:
+    """asdict() that also accepts None (for JSON)."""
+    return asdict(obj) if obj is not None else None
+
+
+def build_sessions(candles: list[Candle], completed: list[Day], now: datetime) -> dict:
+    """Asia and London of the trading day in progress, and what they swept.
+
+    The sessions are compared with the last closed day before them. In "pre"
+    mode that is the previous day. In "close" mode it is the day before it,
+    because the day that just closed contains the sessions.
+    """
+    today = session_day(now)
+    asia = session_range(candles, "asia", today, now)
+    london = session_range(candles, "london", today, now)
+    before = [d for d in completed if d.day < today]
+    ref = before[-1] if before else None
+    ref_high = round(ref.high, 2) if ref else None
+    ref_low = round(ref.low, 2) if ref else None
+    return {
+        "day": today.isoformat(),
+        "asia": to_dict(asia),
+        "london": to_dict(london),
+        "ref_day": {"day": ref.day.isoformat(), "high": ref_high, "low": ref_low} if ref else None,
+        "asia_vs_ref_day": to_dict(check_sweep(asia, ref_high, ref_low)) if ref else None,
+        "london_vs_ref_day": to_dict(check_sweep(london, ref_high, ref_low)) if ref else None,
+        "london_vs_asia": to_dict(check_sweep(london, asia.high, asia.low)) if asia else None,
+    }
+
 
 def build_asset(name: str, symbol: str, now: datetime) -> dict:
     """All the data for one asset, ready to turn into JSON."""
@@ -376,6 +415,7 @@ def build_asset(name: str, symbol: str, now: datetime) -> dict:
         "price_time": last.time.isoformat(),
         "levels": asdict(compute_levels(completed)),
         "crt": {label: asdict(result) for label, result in crt.items()},
+        "sessions": build_sessions(candles, completed, now),
     }
 
 
@@ -391,6 +431,7 @@ def main() -> None:
         "assets": {name: build_asset(name, symbol, now) for name, symbol in SYMBOLS.items()},
     }
     print(json.dumps(report, indent=2))
+
 
 if __name__ == "__main__":
     main()
