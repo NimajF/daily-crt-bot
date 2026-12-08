@@ -6,12 +6,10 @@ Covers **NQ · BTC · DXY · Gold**.
 
 ## What you get
 
-| When (New York) | Briefing |
-|---|---|
-| **17:15**, after the close | How the day closed, key levels, and what to expect for Asia, London and the NY open |
-| **09:00**, before the open | What Asia and London did, where price sits vs. key levels, and the plan for the NY open |
+- **17:15 NY (close):** how the day closed, key levels, scenarios for the next session.
+- **09:00 NY (pre-open):** what Asia and London did, and the plan for the NY open.
 
-Both come with the day's high-impact news. Messages are short and easy to scan.
+Both include the day's high-impact news. Short messages, easy to scan.
 
 ## How it works
 
@@ -35,4 +33,5 @@ cp .env.example .env   # add your Telegram bot token and chat ID
 ```
 
 ---
-*Personal project. Not financial advice.*
+
+_Personal project. Not financial advice._

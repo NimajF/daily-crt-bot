@@ -5,9 +5,11 @@ import urllib.request
 from datetime import date, datetime, timedelta
 from zoneinfo import ZoneInfo
 
+# Only this week exists. There is no feed for next week (it returns 404).
 CALENDAR_URL = "https://nfs.faireconomy.media/ff_calendar_thisweek.json"
 NY_TZ = ZoneInfo("America/New_York")
 LOCAL_TZ = ZoneInfo("America/Argentina/Buenos_Aires")  # UTC-3
+
 
 def fetch_events() -> list[dict]:
     """Download the weekly calendar and return it as a list of events."""
@@ -20,9 +22,16 @@ def fetch_events() -> list[dict]:
     except urllib.error.URLError as error:
         raise SystemExit(f"Could not download the calendar: {error}") from None
 
+
+def event_day(event: dict) -> date:
+    """NY date of an event. The feed gives ISO dates with an offset."""
+    return datetime.fromisoformat(event["date"]).astimezone(NY_TZ).date()
+
+
 def is_high_impact_usd(event: dict) -> bool:
     """True for USD events marked as high impact."""
     return event.get("country") == "USD" and event.get("impact") == "High"
+
 
 def events_for_day(events: list[dict], day: date) -> list[dict]:
     """Return the high impact USD events of one New York day."""
@@ -30,7 +39,6 @@ def events_for_day(events: list[dict], day: date) -> list[dict]:
     for event in events:
         if not is_high_impact_usd(event):
             continue
-            # The feed gives ISO dates with an offset, so we can convert them
         when = datetime.fromisoformat(event["date"]).astimezone(NY_TZ)
         if when.date() != day:
             continue
@@ -43,16 +51,49 @@ def events_for_day(events: list[dict], day: date) -> list[dict]:
                 "previous": event.get("previous", ""),
             }
         )
-    return sorted(result, key=lambda item: item["time_ny"]) # Sort by NY time.
+    return sorted(result, key=lambda item: item["time_ny"])  # Sort by NY time.
+
+
+def next_trading_day(day: date) -> date:
+    """The next weekday. Friday and Saturday -> Monday."""
+    following = day + timedelta(days=1)
+    while following.weekday() >= 5:  # 5 = Saturday, 6 = Sunday
+        following += timedelta(days=1)
+    return following
+
+
+def feed_week(events: list[dict]) -> tuple[date, date]:
+    """First and last day (Sunday to Saturday) of the week in the feed."""
+    first = min(event_day(e) for e in events)
+    # weekday(): Monday = 0 ... Sunday = 6. Go back to the Sunday.
+    sunday = first - timedelta(days=(first.weekday() + 1) % 7)
+    return sunday, sunday + timedelta(days=6)
+
+
+def day_report(events: list[dict], day: date) -> dict:
+    """Events of one day, and whether the feed covers that day at all.
+
+    If 'available' is false, an empty list does not mean "no news":
+    the day is just not in this week's feed (for example Monday, seen on Friday).
+    """
+    start, end = feed_week(events)
+    available = start <= day <= end
+    return {
+        "date": day.isoformat(),
+        "available": available,
+        "events": events_for_day(events, day) if available else [],
+    }
+
 
 def main() -> None:
     events = fetch_events()
     today = datetime.now(NY_TZ).date()
     output = {
-        "today": events_for_day(events, today),
-        "tomorrow": events_for_day(events, today + timedelta(days=1)),
+        "today": day_report(events, today),
+        "next_day": day_report(events, next_trading_day(today)),
     }
-    print(json.dumps(output, ensure_ascii=False,indent=2))
+    print(json.dumps(output, ensure_ascii=False, indent=2))
+
 
 if __name__ == "__main__":
     main()

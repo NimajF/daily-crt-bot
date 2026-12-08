@@ -15,3 +15,6 @@ Thumbs.db
 
 # Personal notes
 notes/
+
+# Messages written by the AI before sending
+out/

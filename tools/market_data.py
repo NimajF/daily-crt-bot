@@ -1,5 +1,6 @@
 """Download hourly candles from Yahoo Finance."""
 import json
+import os
 import sys
 import urllib.error
 import urllib.parse
@@ -7,6 +8,8 @@ import urllib.request
 from dataclasses import dataclass, asdict
 from datetime import date, datetime, timedelta, timezone, tzinfo
 from zoneinfo import ZoneInfo
+
+from config import load_env_file
 
 NY_TZ = ZoneInfo("America/New_York")
 CHART_URL = (
@@ -105,6 +108,8 @@ class Levels:
     eq: float  # middle of the previous day range
     pwh: float | None  # previous week high (None if we have no data)
     pwl: float | None
+    cwh: float | None  # current week high, closed days only (None if none yet)
+    cwl: float | None
     adr5: float  # average daily range of the last 5 days
 
 
@@ -137,24 +142,34 @@ def group_by_day(candles: list[Candle], start_hour: int, day_tz: tzinfo) -> list
     return days
 
 
-def week_key(day: Day) -> tuple[int, int]:
-    """(year, week number) of a day, to compare weeks."""
-    year, week, _ = day.day.isocalendar()
+def week_key(day: date) -> tuple[int, int]:
+    """(year, week number) of a date, to compare weeks."""
+    year, week, _ = day.isocalendar()
     return year, week
 
-def compute_levels(completed: list[Day]) -> Levels:
-    """Compute levels. The last item of 'completed' is the previous day."""
+def compute_levels(completed: list[Day], today: date) -> Levels:
+    """Compute levels. The last item of 'completed' is the previous day.
+
+    'today' is the trading day in progress. The previous week is the week
+    before it. Example: on Monday morning the previous day is Friday, and
+    the previous week is the one that ended on Friday.
+    """
     previous = completed[-1]
     last_five = completed[-5:]
     adr5 = sum(d.high - d.low for d in last_five) / len(last_five)
 
-    # Previous week = the closest week before the week of 'previous'
-    earlier = [d for d in completed if week_key(d) < week_key(previous)]
+    # Previous week = the closest week before the week of 'today'
+    earlier = [d for d in completed if week_key(d.day) < week_key(today)]
     pwh = pwl = None
     if earlier:
-        last_week = [d for d in earlier if week_key(d) == week_key(earlier[-1])]
+        last_week = [d for d in earlier if week_key(d.day) == week_key(earlier[-1].day)]
         pwh = round(max(d.high for d in last_week), 2)
         pwl = round(min(d.low for d in last_week), 2)
+
+    # Current week = closed days in the week of 'today'
+    this_week = [d for d in completed if week_key(d.day) == week_key(today)]
+    cwh = round(max(d.high for d in this_week), 2) if this_week else None
+    cwl = round(min(d.low for d in this_week), 2) if this_week else None
 
     return Levels(
         pdh=round(previous.high, 2),
@@ -162,6 +177,8 @@ def compute_levels(completed: list[Day]) -> Levels:
         eq=round((previous.high + previous.low) / 2, 2),
         pwh=pwh,
         pwl=pwl,
+        cwh=cwh,
+        cwl=cwl,
         adr5=round(adr5, 2),
     )
 
@@ -309,7 +326,9 @@ def crt_by_timeframe(
 
 
 # Sessions in NY time -> (start hour, end hour). End hour not included.
-SESSIONS = {"asia": (19, 0), "london": (2, 5)}
+# NY starts at 08:00 to include the 08:30 news. With 1h candles we cannot
+# start at 09:30. "day" is the whole trading day, 18:00 to 17:00 NY.
+SESSIONS = {"asia": (19, 0), "london": (2, 5), "ny": (8, 16), "day": (18, 17)}
 
 
 def session_day(now: datetime) -> date:
@@ -373,8 +392,15 @@ def to_dict(obj) -> dict | None:
     return asdict(obj) if obj is not None else None
 
 
+def sweep_of(session: SessionRange | None, other: SessionRange | None) -> dict | None:
+    """Did 'session' go above or below the range of 'other'?"""
+    if other is None:
+        return None
+    return to_dict(check_sweep(session, other.high, other.low))
+
+
 def build_sessions(candles: list[Candle], completed: list[Day], now: datetime) -> dict:
-    """Asia and London of the trading day in progress, and what they swept.
+    """Asia, London and NY of the trading day in progress, and what they swept.
 
     The sessions are compared with the last closed day before them. In "pre"
     mode that is the previous day. In "close" mode it is the day before it,
@@ -383,18 +409,97 @@ def build_sessions(candles: list[Candle], completed: list[Day], now: datetime) -
     today = session_day(now)
     asia = session_range(candles, "asia", today, now)
     london = session_range(candles, "london", today, now)
+    ny = session_range(candles, "ny", today, now)
+    whole_day = session_range(candles, "day", today, now)
     before = [d for d in completed if d.day < today]
     ref = before[-1] if before else None
-    ref_high = round(ref.high, 2) if ref else None
-    ref_low = round(ref.low, 2) if ref else None
+    ref_range = SessionRange(round(ref.high, 2), round(ref.low, 2), True) if ref else None
     return {
         "day": today.isoformat(),
         "asia": to_dict(asia),
         "london": to_dict(london),
-        "ref_day": {"day": ref.day.isoformat(), "high": ref_high, "low": ref_low} if ref else None,
-        "asia_vs_ref_day": to_dict(check_sweep(asia, ref_high, ref_low)) if ref else None,
-        "london_vs_ref_day": to_dict(check_sweep(london, ref_high, ref_low)) if ref else None,
-        "london_vs_asia": to_dict(check_sweep(london, asia.high, asia.low)) if asia else None,
+        "ny": to_dict(ny),
+        "whole_day": to_dict(whole_day),
+        "ref_day": {"day": ref.day.isoformat(), "high": ref_range.high, "low": ref_range.low} if ref else None,
+        "asia_vs_ref_day": sweep_of(asia, ref_range),
+        "london_vs_ref_day": sweep_of(london, ref_range),
+        "london_vs_asia": sweep_of(london, asia),
+        "ny_vs_ref_day": sweep_of(ny, ref_range),
+        "ny_vs_asia": sweep_of(ny, asia),
+        "ny_vs_london": sweep_of(ny, london),
+        "whole_day_vs_ref_day": sweep_of(whole_day, ref_range),
+    }
+
+
+def describe_day(completed: list[Day]) -> dict:
+    """OHLC, range and % change of the last closed day."""
+    day = completed[-1]
+    result = {
+        "day": day.day.isoformat(),
+        "open": round(day.open, 2),
+        "high": round(day.high, 2),
+        "low": round(day.low, 2),
+        "close": round(day.close, 2),
+        "range": round(day.high - day.low, 2),
+        "change_pct": None,  # None if we have no day before it
+    }
+    if len(completed) >= 2:
+        before = completed[-2].close
+        result["change_pct"] = round((day.close - before) / before * 100, 2)
+    return result
+
+
+def build_analysis(price: float, levels: dict, sessions: dict) -> dict:
+    """Numbers the writer needs. Liquidity map, nearest untouched levels, ADR used.
+
+    A level is "swept" when something traded past it after it formed.
+    EQ is not liquidity, it is only a reference, so it is never a target.
+    """
+    day = sessions["whole_day"]
+    asia, london, ny = sessions["asia"], sessions["london"], sessions["ny"]
+
+    def later_exceeds(kind: str, value: float, later: list) -> bool:
+        return any(s and (s[kind] > value if kind == "high" else s[kind] < value) for s in later)
+
+    entries = []  # (name, kind, value, swept)
+    for name, kind in (("pdh", "high"), ("pwh", "high"), ("cwh", "high"),
+                       ("pdl", "low"), ("pwl", "low"), ("cwl", "low")):
+        value = levels.get(name)
+        if value is not None:
+            swept = bool(day) and (day[kind] > value if kind == "high" else day[kind] < value)
+            entries.append((name, kind, value, swept))
+    for kind in ("high", "low"):
+        if asia:
+            entries.append((f"asia_{kind}", kind, asia[kind], later_exceeds(kind, asia[kind], [london, ny])))
+        if london:
+            entries.append((f"london_{kind}", kind, london[kind], later_exceeds(kind, london[kind], [ny])))
+        if ny:
+            entries.append((f"ny_{kind}", kind, ny[kind], False))
+
+    liquidity = [
+        {
+            "name": n,
+            "kind": k,
+            "price": v,
+            "swept": swept,
+            "distance": round(abs(v - price), 2),
+            "distance_pct": round(abs(v - price) / price * 100, 2),
+        }
+        for n, k, v, swept in sorted(entries, key=lambda e: e[2], reverse=True)
+    ]
+    untouched = [e for e in liquidity if not e["swept"]]
+    above = [e for e in untouched if e["price"] > price]
+    below = [e for e in untouched if e["price"] < price]
+    day_range = round(day["high"] - day["low"], 2) if day else None
+    adr = levels["adr5"]
+    return {
+        "price_vs_eq": "above" if price > levels["eq"] else "below",
+        "distance_to_eq": round(abs(price - levels["eq"]), 2),
+        "day_range": day_range,
+        "adr_used_pct": round(day_range / adr * 100) if day_range is not None and adr else None,
+        "nearest_untouched_above": min(above, key=lambda e: e["price"]) if above else None,
+        "nearest_untouched_below": max(below, key=lambda e: e["price"]) if below else None,
+        "liquidity": liquidity,
     }
 
 
@@ -409,14 +514,28 @@ def build_asset(name: str, symbol: str, now: datetime) -> dict:
     completed = completed_days(days, start_hour, day_tz, break_hours, now)
     crt = crt_by_timeframe(candles, start_hour, day_tz, break_hours, now)
     last = candles[-1]
+    price = round(last.close, 2)
+    levels = asdict(compute_levels(completed, session_day(now)))
+    sessions = build_sessions(candles, completed, now)
     return {
-        "previous_day": completed[-1].day.isoformat(),
-        "price": round(last.close, 2),
+        "previous_day": describe_day(completed),
+        "price": price,
         "price_time": last.time.isoformat(),
-        "levels": asdict(compute_levels(completed)),
+        "levels": levels,
         "crt": {label: asdict(result) for label, result in crt.items()},
-        "sessions": build_sessions(candles, completed, now),
+        "sessions": sessions,
+        "analysis": build_analysis(price, levels, sessions),
     }
+
+
+LANGUAGES = {"es", "en"}
+
+
+def briefing_language() -> str:
+    """Message language from BRIEFING_LANG. Spanish if missing or unknown."""
+    load_env_file()
+    language = os.environ.get("BRIEFING_LANG", "").strip().lower()
+    return language if language in LANGUAGES else "es"
 
 
 def main() -> None:
@@ -425,10 +544,18 @@ def main() -> None:
     mode = sys.argv[1] if len(sys.argv) > 1 else "pre"
     # One clock for all assets, so they all use the same moment
     now = datetime.now(timezone.utc)
+    assets = {}
+    for name, symbol in SYMBOLS.items():
+        # If one asset fails, keep the others. The message says "no data".
+        try:
+            assets[name] = build_asset(name, symbol, now)
+        except SystemExit as error:
+            assets[name] = {"error": str(error)}
     report = {
         "mode": mode,
+        "language": briefing_language(),
         "generated_at": now.astimezone(NY_TZ).isoformat(),
-        "assets": {name: build_asset(name, symbol, now) for name, symbol in SYMBOLS.items()},
+        "assets": assets,
     }
     print(json.dumps(report, indent=2))
 
