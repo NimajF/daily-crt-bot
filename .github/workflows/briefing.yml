@@ -1,0 +1,82 @@
+name: Market briefing
+
+on:
+  schedule:
+    # GitHub cron is UTC. Each NY time has two UTC times (summer / winter).
+    # The "Pick the mode" step lets only the one that matches the NY clock continue.
+    - cron: "0 13,14 * * 1-5"     # Pre NY, 09:00 NY
+    - cron: "15 21,22 * * 1-5"    # Close, 17:15 NY
+  workflow_dispatch:              # "Run workflow" button, also from the phone
+    inputs:
+      mode:
+        description: "Which briefing"
+        type: choice
+        options: [now, pre, close]
+        default: now
+      dry_run:
+        description: "Do not send to Telegram (messages show in the log)"
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: briefing
+  cancel-in-progress: false
+
+jobs:
+  briefing:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+      TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+      TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+      BRIEFING_LANG: ${{ secrets.BRIEFING_LANG }}
+    steps:
+      - name: Pick the mode
+        id: mode
+        env:
+          EVENT: ${{ github.event_name }}
+          INPUT_MODE: ${{ inputs.mode }}
+          INPUT_DRY_RUN: ${{ inputs.dry_run }}
+        run: |
+          if [ "$EVENT" = "workflow_dispatch" ]; then
+            mode="$INPUT_MODE"
+            dry=""
+            [ "$INPUT_DRY_RUN" = "true" ] && dry="--dry-run"
+          else
+            # Scheduled run: the NY hour decides (handles summer / winter time)
+            hour=$(TZ=America/New_York date +%H)
+            case "$hour" in
+              09) mode=pre ;;
+              17) mode=close ;;
+              *)  mode="" ;;
+            esac
+            dry=""
+          fi
+          echo "NY time now: $(TZ=America/New_York date '+%a %H:%M'), mode: ${mode:-skip}"
+          echo "mode=$mode" >> "$GITHUB_OUTPUT"
+          echo "dry=$dry" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/checkout@v4
+        if: steps.mode.outputs.mode != ''
+
+      - uses: actions/setup-python@v5
+        if: steps.mode.outputs.mode != ''
+        with:
+          python-version: "3.12"
+          cache: pip
+
+      - name: Install dependencies
+        if: steps.mode.outputs.mode != ''
+        run: pip install -r requirements.txt
+
+      - name: Write and send the briefing
+        if: steps.mode.outputs.mode != ''
+        run: python bot/write_briefing.py ${{ steps.mode.outputs.mode }} ${{ steps.mode.outputs.dry }}
+
+      - name: Tell me on Telegram if it failed
+        if: failure()
+        run: python tools/send_telegram.py "⚠️ <b>The briefing failed.</b> Check the run in GitHub, Actions tab."
