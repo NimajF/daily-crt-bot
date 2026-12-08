@@ -60,10 +60,10 @@ jobs:
           echo "mode=$mode" >> "$GITHUB_OUTPUT"
           echo "dry=$dry" >> "$GITHUB_OUTPUT"
 
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
         if: steps.mode.outputs.mode != ''
 
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@v6
         if: steps.mode.outputs.mode != ''
         with:
           python-version: "3.12"
