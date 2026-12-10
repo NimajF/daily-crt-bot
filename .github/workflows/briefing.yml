@@ -1,11 +1,8 @@
 name: Market briefing
 
 on:
-  schedule:
-    # GitHub cron is UTC. Each NY time has two UTC times (summer / winter).
-    # The "Pick the mode" step lets only the one that matches the NY clock continue.
-    - cron: "0 13,14 * * 1-5" # Pre NY, 09:00 NY
-    - cron: "15 21,22 * * 1-5" # Close, 17:15 NY
+  # Triggered by cron-job.org (calls the workflow_dispatch API at 09:00 and 17:15 NY).
+  # GitHub's own schedule was removed: it ran late or not at all.
   workflow_dispatch: # "Run workflow" button, also from the phone
     inputs:
       mode:
