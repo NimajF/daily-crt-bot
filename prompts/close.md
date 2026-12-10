@@ -42,13 +42,15 @@ What each part means at this time:
 
 ## 3. Messages (in this order)
 
-1. **Overview** (6 lines max): title "🌙 <b>Close · {day dd/mm}</b>", one line with the
-   general tone of the day across assets, and tomorrow's news with NY time and local time
-   (e.g. "10:00 NY / 12:00 ARG · ISM Services"). If there is no news, or the calendar is not
-   published yet, say it in one line.
+1. **Overview**, as in the overview example in `prompts/rules.md`: title
+   "🌙 <b>Close · {day dd/mm}</b>", one line with the general tone of the day, the day's
+   change of each asset on its own line, one line on whether they confirm each other, and
+   tomorrow's news with NY time and local time, one event per line (e.g. "📅 10:00 NY /
+   12:00 ARG · ISM Services"). If there is no news, or the calendar is not published yet,
+   say it in one line.
 2. **NQ**, 3. **BTC**, 4. **Gold**, 5. **DXY**: one message per asset, in the format of the
-   example in `prompts/rules.md`. In the scenarios section, split "🌏 Asia/London" and
-   "🗽 NY tomorrow".
+   asset example in `prompts/rules.md`. In the scenarios section, split "🌏 Asia/London" and
+   "🗽 NY tomorrow", with a blank line between them.
 
 ## 4. Send
 

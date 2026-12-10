@@ -48,16 +48,19 @@ What each part means at this time:
 
 ## 3. Messages (in this order)
 
-1. **Overview** (6 lines max): title "☀️ <b>Pre NY · {day dd/mm}</b>", one line with the
-   general tone, the 08:30 news (with its result, if you have it) and the rest of today's
-   news, with NY time and local time.
+1. **Overview**, laid out like the overview example in `prompts/rules.md`: title
+   "☀️ <b>Pre NY · {day dd/mm}</b>", one line with the general tone, one short line per
+   asset with where it stands (e.g. "🟦 NQ above EQ, London swept the PDH"), the 08:30 news (with its result, if
+   you have it) and the rest of today's news, one event per line with NY time and local
+   time.
 2. **NQ**, 3. **BTC**, 4. **Gold**, 5. **DXY**: one message per asset, sections in this
-   order:
+   order, with a blank line between them:
    - Title "{emoji} <b>{asset} · Pre NY {day dd/mm}</b>" and one line with the price and
      where it is (e.g. "26,850 · below EQ, 32 pts above the PDL").
    - "🌏 <b>Asia / London</b>": 1 or 2 lines with ranges and sweeps.
    - "💧 <b>Liquidity</b>", "🕯 <b>CRT</b>" and "🔮 <b>NY scenarios</b>", as in the
-     example in `prompts/rules.md`.
+     asset example in `prompts/rules.md` (likely and alternative, then a blank line, then
+     the invalidation).
 
 ## 4. Send
 

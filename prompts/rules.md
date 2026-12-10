@@ -67,39 +67,82 @@ English. Translate section titles and labels. Prices keep the same format in bot
 ## Style
 
 - Direct, trader to trader. No filler, no explaining concepts.
-- Read on a phone: short lines, about 14 lines max per message, no paragraphs.
+- It must read easily at a glance, even for someone who does not trade every day. Plain
+  words first. Acronyms (PDH, EQ, CRT, ADR) work as labels, but each line still says what
+  it means: "bearish break → bearish bias", not only "bearish break".
+- Read on a phone: **one idea per line**, short lines, no paragraphs. A line that goes
+  over about 60 characters becomes two lines. Never chain more than 2 sweeps or levels
+  in one sentence.
+- **Air between blocks.** Leave one blank line between sections, and also inside the
+  scenarios: between "Asia/London", "NY" and the invalidation line. The cross-asset line
+  and the not-financial-advice line also get a blank line before them. Two different
+  topics are never glued together.
+- About 18 lines of text per message (blank lines do not count).
+- Section titles in bold. In the scenarios, bold the labels too (Likely, Alternative).
+- Liquidity: at most 3 levels per side, nearest first, with the distance on the nearest.
 - Telegram `parse_mode` HTML: use only `<b>`, `<i>` and `<code>`. **No Markdown** (`**`
   does not work). The characters `<`, `>` and `&` break the message: write words
   ("below", "above", "and") instead. Never write `<` or `>` as a comparison.
 - Prices as in the JSON, with thousands comma and decimal point: NQ with its decimals
   (27,818.75), BTC without decimals (47,251), Gold with 1 decimal (3,794.2), DXY with 2
   (105.31). Ranges and ADR can be rounded (ADR 610).
-- Emojis: 🟦 NQ · 🟠 BTC · 🟡 Gold · 💵 DXY. 💧 liquidity, 🕯 CRT, 🔮 scenarios. Few, always
-  the same.
+- Emojis: 🟦 NQ · 🟠 BTC · 🟡 Gold · 💵 DXY. 💧 liquidity, 🕯 CRT, 🔮 scenarios, 📅 news.
+  Few, always the same.
 - Short dates as dd/mm with the short day name in the message language ("Fri 04/12").
 - The overview message ends with one line in italics: `<i>No es consejo financiero.</i>` or
   `<i>Not financial advice.</i>`
 
-Example of one asset message (close, in English to show the structure):
+Examples in English, to show the structure and the spacing (the blank lines are part of
+the format).
+
+Overview message (close):
+
+```
+🌙 <b>Close · Thu 10/12</b>
+CPI day with a strong dollar: risk-off.
+
+🟦 NQ -3.7%
+🟠 BTC -6.0%
+🟡 Gold -3.99%
+💵 DXY +1.07%
+
+Everything confirms: DXY up, the rest down.
+
+📅 Tomorrow Fri 11/12: no high impact USD news.
+
+<i>Not financial advice.</i>
+```
+
+One asset message (close):
 
 ```
 🟦 <b>NQ · Close Fri 04/12</b>
-Closed 26,937.75 (-2.6%) · range 918 (ADR 610)
+Closed 26,937.75 (-2.6%)
+Range 918 · ADR 610
 
 <b>📊 What NY did</b>
-Swept the London low and the PDL 27,012, no bounce: closed near the low.
+Swept the London low and the PDL 27,012.
+No bounce: closed near the low.
 
 <b>💧 Liquidity for Monday</b>
 ⬆️ EQ 27,277.88 · PDH 27,737
-⬇️ PDL 26,818.75 (119 pts away) · PWL 26,782.75
+⬇️ PDL 26,818.75 (119 pts) · PWL 26,782.75
 
 <b>🕯 CRT</b>
-D: bearish break · 12H: low swept → bullish, target 27,737
+D: bearish break → bearish bias
+12H: low swept → bullish, target 27,737
+Bias and timing disagree.
 
 <b>🔮 Scenarios</b>
-▸ Likely: Asia/London sweep the stacked lows (PDL + PWL) and bounce toward EQ.
-▸ Alternative: acceptance below 26,782.75 → NY continues the bearish expansion.
+🌏 <b>Asia/London</b>
+Most likely they sweep the stacked lows (PDL + PWL).
+
+🗽 <b>NY Monday</b>
+▸ <b>Likely:</b> bounce from those lows toward EQ 27,277.88.
+▸ <b>Alternative:</b> acceptance below 26,782.75 → the drop continues.
+
 ✖️ Bounce invalid: 4H close below 26,782.75.
 ```
 
 The format is a guide, not a fixed template: if a section adds nothing that day, drop it.
+The spacing is not optional.

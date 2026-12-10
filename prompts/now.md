@@ -30,9 +30,10 @@ CRT: mention it only when D and 12H agree or clearly disagree with the move.
 **One single message**, about 15 lines, no sections:
 
 - Title: "⚡ <b>Now · {dd/mm} {HH:MM} NY</b>"
-- The 4 assets, 3 lines each, separated by a blank line.
-- One line: do DXY, Gold, NQ and BTC confirm or contradict each other, and the next news
-  with its time (or "no news").
-- Last line: the not-financial-advice line, in italics.
+- The 4 assets, 3 lines each, separated by a blank line. The first line of each starts
+  with the emoji and the asset name in bold.
+- Blank line, then one line: do DXY, Gold, NQ and BTC confirm or contradict each other.
+- One line: the next news with its time (or "no news").
+- Blank line, then the not-financial-advice line, in italics.
 
 Reply with a JSON list that has one string.
