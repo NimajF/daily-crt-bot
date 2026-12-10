@@ -4,9 +4,9 @@ on:
   schedule:
     # GitHub cron is UTC. Each NY time has two UTC times (summer / winter).
     # The "Pick the mode" step lets only the one that matches the NY clock continue.
-    - cron: "0 13,14 * * 1-5"     # Pre NY, 09:00 NY
-    - cron: "15 21,22 * * 1-5"    # Close, 17:15 NY
-  workflow_dispatch:              # "Run workflow" button, also from the phone
+    - cron: "0 13,14 * * 1-5" # Pre NY, 09:00 NY
+    - cron: "15 21,22 * * 1-5" # Close, 17:15 NY
+  workflow_dispatch: # "Run workflow" button, also from the phone
     inputs:
       mode:
         description: "Which briefing"
@@ -80,3 +80,25 @@ jobs:
       - name: Tell me on Telegram if it failed
         if: failure()
         run: python tools/send_telegram.py "⚠️ <b>The briefing failed.</b> Check the run in GitHub, Actions tab."
+
+      # Healthchecks.io -> ping on success, ping /fail on failure. Real pre/close sends only.
+      # If the secret is not set, the step does nothing xd.
+      - name: Ping Healthchecks (ok)
+        if: success() && steps.mode.outputs.dry == '' && (steps.mode.outputs.mode == 'pre' || steps.mode.outputs.mode == 'close')
+        env:
+          MODE: ${{ steps.mode.outputs.mode }}
+          HC_PRE_URL: ${{ secrets.HC_PRE_URL }}
+          HC_CLOSE_URL: ${{ secrets.HC_CLOSE_URL }}
+        run: |
+          if [ "$MODE" = "pre" ]; then url="$HC_PRE_URL"; else url="$HC_CLOSE_URL"; fi
+          [ -n "$url" ] && curl -fsS -m 10 --retry 3 "$url" > /dev/null || true
+
+      - name: Ping Healthchecks (fail)
+        if: failure() && steps.mode.outputs.dry == '' && (steps.mode.outputs.mode == 'pre' || steps.mode.outputs.mode == 'close')
+        env:
+          MODE: ${{ steps.mode.outputs.mode }}
+          HC_PRE_URL: ${{ secrets.HC_PRE_URL }}
+          HC_CLOSE_URL: ${{ secrets.HC_CLOSE_URL }}
+        run: |
+          if [ "$MODE" = "pre" ]; then url="$HC_PRE_URL"; else url="$HC_CLOSE_URL"; fi
+          [ -n "$url" ] && curl -fsS -m 10 --retry 3 "$url/fail" > /dev/null || true
