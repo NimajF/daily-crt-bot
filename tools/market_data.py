@@ -449,6 +449,24 @@ def describe_day(completed: list[Day]) -> dict:
     return result
 
 
+def describe_current_day(days: list[Day], completed: list[Day], price: float) -> dict | None:
+    """Day in progress: its open and the % change from the last closed day.
+
+    Needed for BTC, whose day closes at 00:00 UTC: at 17:15 NY its
+    previous_day is still yesterday, so previous_day.change_pct is not today.
+    """
+    open_days = [d for d in days if not completed or d.day > completed[-1].day]
+    if not open_days:
+        return None
+    day = open_days[-1]
+    base = completed[-1].close if completed else day.open
+    return {
+        "day": day.day.isoformat(),
+        "open": round(day.open, 2),
+        "change_pct": round((price - base) / base * 100, 2),
+    }
+
+
 def build_analysis(price: float, levels: dict, sessions: dict) -> dict:
     """Numbers the writer needs. Liquidity map, nearest untouched levels, ADR used.
 
@@ -519,6 +537,7 @@ def build_asset(name: str, symbol: str, now: datetime) -> dict:
     sessions = build_sessions(candles, completed, now)
     return {
         "previous_day": describe_day(completed),
+        "current_day": describe_current_day(days, completed, price),
         "price": price,
         "price_time": last.time.isoformat(),
         "levels": levels,

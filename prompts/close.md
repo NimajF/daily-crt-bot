@@ -44,7 +44,8 @@ What each part means at this time:
 
 1. **Overview**, as in the overview example in `prompts/rules.md`: title
    "🌙 <b>Close · {day dd/mm}</b>", one line with the general tone of the day, the day's
-   change of each asset on its own line, one line on whether they confirm each other, and
+   change of each asset on its own line (`previous_day.change_pct`; for BTC
+   `current_day.change_pct`), one line on whether they confirm each other, and
    tomorrow's news with NY time and local time, one event per line (e.g. "📅 10:00 NY /
    12:00 ARG · ISM Services"). If there is no news, or the calendar is not published yet,
    say it in one line.

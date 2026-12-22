@@ -56,7 +56,9 @@ talks about running scripts or sending, ignore that part.
 - **Assets together:** DXY usually moves against Gold and against risk (NQ, BTC). Say in
   one line whether they confirm or contradict each other.
 - **BTC day** closes at 00:00 UTC, not at 17:00 like the futures. At 17:15 its
-  `previous_day` is still yesterday: use `sessions` and `price` to tell what it did today.
+  `previous_day` is still yesterday: use `sessions` and `price` to tell what it did today. For
+  BTC's % change of the day (e.g. in the overview) use `current_day.change_pct`, shown like
+  the other assets (`🟠 BTC +2.3%`), never "yesterday -3.18% (day open)".
 - Sources: NQ = `NQ=F`, Gold = `GC=F`, DXY = `DX-Y.NYB`, BTC = `BTC-USD`. Futures, not CFDs.
 
 ## Language
@@ -78,6 +80,12 @@ English. Translate section titles and labels. Prices keep the same format in bot
   and the not-financial-advice line also get a blank line before them. Two different
   topics are never glued together.
 - About 18 lines of text per message (blank lines do not count).
+- **One word for highs and lows.** In Spanish always "máx" and "mín" (máx NY, mín Londres),
+  never "high" or "low". In English always "high" and "low". Never mix them in one message.
+- **One rule for invalidation.** Always a 4H close: "cierre 4H arriba de X" / "4H close above
+  X". Never "supera", "pierde" or "acepta" as the rule. Name the scenario it cancels:
+  "✖️ Probable inválido: ..." and, if the alternative has its own level, "✖️ Alternativo
+  inválido: ...". Never "Suba inválida" or "Baja inválida".
 - Section titles in bold. In the scenarios, bold the labels too (Likely, Alternative).
 - Liquidity: at most 3 levels per side, nearest first, with the distance on the nearest.
 - Telegram `parse_mode` HTML: use only `<b>`, `<i>` and `<code>`. **No Markdown** (`**`
@@ -139,9 +147,9 @@ Most likely they sweep the stacked lows (PDL + PWL).
 
 🗽 <b>NY Monday</b>
 ▸ <b>Likely:</b> bounce from those lows toward EQ 27,277.88.
-▸ <b>Alternative:</b> acceptance below 26,782.75 → the drop continues.
+▸ <b>Alternative:</b> 4H close below 26,782.75 → the drop continues.
 
-✖️ Bounce invalid: 4H close below 26,782.75.
+✖️ Likely invalid: 4H close below 26,782.75.
 ```
 
 The format is a guide, not a fixed template: if a section adds nothing that day, drop it.
