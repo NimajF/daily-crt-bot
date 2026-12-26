@@ -3,6 +3,7 @@
 Usage:
     python bot/write_briefing.py pre --dry-run     # show the messages, send nothing
     python bot/write_briefing.py close             # write and send
+    python bot/write_briefing.py week              # Sunday: the week ahead
     python bot/write_briefing.py now --dry-run     # quick read of the market, any time
 
 The data scripts in tools/ stay free of any AI. Only this file calls the API.
@@ -24,16 +25,18 @@ import anthropic  # noqa: E402
 from config import load_env_file  # noqa: E402
 from send_telegram import MAX_MESSAGE_LENGTH, send_message  # noqa: E402
 
-MODEL = "claude-opus-5-5"
-EFFORT = "medium"  # low | medium | high. Opus 5.5 default is medium.
+MODEL = "claude-opus-5-6"
+EFFORT = "medium"  # low | medium | high. Opus 5.6 default is medium.
 PRICE_PER_MTOK = {"input": 4.0, "output": 20.0}  # USD, for the cost line only
 NY_TZ = ZoneInfo("America/New_York")
 
-# mode -> (task prompt, expected NY time as (hour, minute), or None for any time)
+# mode -> (task prompt, expected NY time as (hour, minute), weekdays it runs on)
+# Monday is 0. Time and weekdays are None for "any time".
 MODES = {
-    "pre": (ROOT / "prompts" / "pre-ny.md", (9, 0)),
-    "close": (ROOT / "prompts" / "close.md", (17, 15)),
-    "now": (ROOT / "prompts" / "now.md", None),  # on demand, no clock check
+    "pre": (ROOT / "prompts" / "pre-ny.md", (9, 0), range(5)),
+    "close": (ROOT / "prompts" / "close.md", (17, 15), range(5)),
+    "week": (ROOT / "prompts" / "week.md", (18, 15), (6,)),  # Sunday, after the open
+    "now": (ROOT / "prompts" / "now.md", None, None),  # on demand, no clock check
 }
 MAX_MINUTES_OFF = 90  # run time vs. the expected time, unless --force
 ALLOWED_TAG = re.compile(r"</?(?:b|i|code)>")
@@ -54,15 +57,17 @@ def run_json(script: str, *args: str) -> dict:
 
 def check_clock(mode: str, force: bool, dry_run: bool) -> None:
     """Stop a real send when it is far from the usual time: the data would be stale."""
-    if MODES[mode][1] is None:
+    _, expected_time, weekdays = MODES[mode]
+    if expected_time is None:
         return
     now = datetime.now(NY_TZ)
-    hour, minute = MODES[mode][1]
+    hour, minute = expected_time
     expected = now.replace(hour=hour, minute=minute, second=0, microsecond=0)
     off = abs((now - expected).total_seconds()) / 60
-    if now.weekday() < 5 and off <= MAX_MINUTES_OFF:
+    if now.weekday() in weekdays and off <= MAX_MINUTES_OFF:
         return
-    note = f"It is {now:%a %H:%M} NY, the '{mode}' briefing is made for {hour:02d}:{minute:02d} NY."
+    days = "Sunday" if mode == "week" else "Mon to Fri"
+    note = f"It is {now:%a %H:%M} NY, the '{mode}' briefing is made for {days} {hour:02d}:{minute:02d} NY."
     if dry_run or force:
         print(f"Warning: {note}", file=sys.stderr)
     else:
@@ -178,7 +183,7 @@ def ask(client: anthropic.Anthropic, system: str, turns: list[dict], usage: dict
 def write_messages(mode: str) -> list[str]:
     market = run_json("market_data.py", mode)
     try:
-        calendar = run_json("econ_calendar.py")
+        calendar = run_json("econ_calendar.py", *(["week"] if mode == "week" else []))
     except SystemExit as error:
         calendar = {"error": f"calendar unavailable: {error}"}
     known = known_numbers(market, calendar)

@@ -521,11 +521,59 @@ def build_analysis(price: float, levels: dict, sessions: dict) -> dict:
     }
 
 
-def build_asset(name: str, symbol: str, now: datetime) -> dict:
+def describe_week(days: list[Day], price: float, today: date) -> dict | None:
+    """The week before 'today', for the Sunday briefing: OHLC, changes and weekly CRT.
+
+    It uses every day of that week, also the BTC Sunday that is still open.
+    """
+    weeks: dict[tuple[int, int], list[Day]] = {}
+    for d in days:
+        if week_key(d.day) < week_key(today):
+            weeks.setdefault(week_key(d.day), []).append(d)
+    if not weeks:
+        return None
+
+    groups = [weeks[key] for key in sorted(weeks)]
+    bars = [
+        Bar(
+            start=datetime.combine(group[0].day, datetime.min.time(), tzinfo=NY_TZ),
+            open=group[0].open,
+            high=max(d.high for d in group),
+            low=min(d.low for d in group),
+            close=group[-1].close,
+        )
+        for group in groups
+    ]
+    last = bars[-1]
+    weekdays = [d for d in groups[-1] if d.day.weekday() < 5]
+    result = {
+        "from": groups[-1][0].day.isoformat(),
+        "to": groups[-1][-1].day.isoformat(),
+        "open": round(last.open, 2),
+        "high": round(last.high, 2),
+        "low": round(last.low, 2),
+        "close": round(last.close, 2),
+        "range": round(last.high - last.low, 2),
+        "change_pct": None,  # against the close of the week before
+        "weekend_change_pct": None,  # price against the Friday close (opening gap)
+        "crt": None,  # weekly CRT
+    }
+    if weekdays:
+        friday = weekdays[-1].close
+        result["weekend_change_pct"] = round((price - friday) / friday * 100, 2)
+    if len(bars) >= 2:
+        before = bars[-2].close
+        result["change_pct"] = round((last.close - before) / before * 100, 2)
+        result["crt"] = asdict(classify_crt(bars[-2], last))
+    return result
+
+
+def build_asset(name: str, symbol: str, now: datetime, weekly: bool = False) -> dict:
     """All the data for one asset, ready to turn into JSON."""
     start_hour, day_tz = DAY_START.get(name, (18, NY_TZ))
     break_hours = DAILY_BREAK.get(name, 0)
-    candles = fetch_candles(symbol)
+    # The weekly view needs more history: two full weeks and the one in progress
+    candles = fetch_candles(symbol, period="1mo" if weekly else "15d")
     # Yahoo sometimes adds a flat candle inside the break (seen on DXY on Sunday)
     candles = [c for c in candles if not in_break(c, start_hour, day_tz, break_hours)]
     days = group_by_day(candles, start_hour, day_tz)
@@ -535,7 +583,18 @@ def build_asset(name: str, symbol: str, now: datetime) -> dict:
     price = round(last.close, 2)
     levels = asdict(compute_levels(completed, session_day(now)))
     sessions = build_sessions(candles, completed, now)
-    return {
+    week = None
+    if weekly:
+        # On a weekend "last week" is the one that just ended, also before Sunday 18:00
+        today = session_day(now)
+        if today.weekday() >= 5:
+            today += timedelta(days=7 - today.weekday())
+        week = describe_week(days, price, today)
+    if week:
+        # Same previous week everywhere (for BTC it includes its open Sunday)
+        levels["pwh"], levels["pwl"] = week["high"], week["low"]
+        levels["cwh"] = levels["cwl"] = None
+    result = {
         "previous_day": describe_day(completed),
         "current_day": describe_current_day(days, completed, price),
         "price": price,
@@ -545,6 +604,9 @@ def build_asset(name: str, symbol: str, now: datetime) -> dict:
         "sessions": sessions,
         "analysis": build_analysis(price, levels, sessions),
     }
+    if weekly:
+        result["week"] = week
+    return result
 
 
 LANGUAGES = {"es", "en"}
@@ -558,8 +620,8 @@ def briefing_language() -> str:
 
 
 def main() -> None:
-    # "pre" or "close". The clock decides which days and bars are closed.
-    # The mode will only choose what goes in the message (Part 5C).
+    # "pre", "close", "week" or "now". The clock decides which days and bars are closed.
+    # Only "week" adds data: the "week" block of each asset.
     mode = sys.argv[1] if len(sys.argv) > 1 else "pre"
     # One clock for all assets, so they all use the same moment
     now = datetime.now(timezone.utc)
@@ -567,7 +629,7 @@ def main() -> None:
     for name, symbol in SYMBOLS.items():
         # If one asset fails, keep the others. The message says "no data".
         try:
-            assets[name] = build_asset(name, symbol, now)
+            assets[name] = build_asset(name, symbol, now, weekly=mode == "week")
         except SystemExit as error:
             assets[name] = {"error": str(error)}
     report = {

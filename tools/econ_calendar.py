@@ -1,5 +1,6 @@
 """Get high impact USD events from the ForexFactory weekly calendar."""
 import json
+import sys
 import urllib.error
 import urllib.request
 from datetime import date, datetime, timedelta
@@ -85,6 +86,13 @@ def day_report(events: list[dict], day: date) -> dict:
     }
 
 
+def week_report(events: list[dict], today: date) -> list[dict]:
+    """Monday to Friday of the next trading day's week. On Sunday: the coming week."""
+    first = next_trading_day(today)
+    monday = first - timedelta(days=first.weekday())
+    return [day_report(events, monday + timedelta(days=i)) for i in range(5)]
+
+
 def main() -> None:
     events = fetch_events()
     today = datetime.now(NY_TZ).date()
@@ -92,6 +100,8 @@ def main() -> None:
         "today": day_report(events, today),
         "next_day": day_report(events, next_trading_day(today)),
     }
+    if "week" in sys.argv[1:]:
+        output["week"] = week_report(events, today)
     print(json.dumps(output, ensure_ascii=False, indent=2))
 
 

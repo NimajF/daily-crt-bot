@@ -1,14 +1,15 @@
 name: Market briefing
 
 on:
-  # Triggered by cron-job.org (calls the workflow_dispatch API at 09:00 and 17:15 NY).
+  # Triggered by cron-job.org (calls the workflow_dispatch API):
+  # Mon-Fri 09:00 (pre) and 17:15 (close), Sunday 18:15 (week). NY time.
   # GitHub's own schedule was removed: it ran late or not at all.
   workflow_dispatch: # "Run workflow" button, also from the phone
     inputs:
       mode:
         description: "Which briefing"
         type: choice
-        options: [now, pre, close]
+        options: [now, pre, close, week]
         default: now
       dry_run:
         description: "Do not send to Telegram (messages show in the log)"
@@ -78,24 +79,34 @@ jobs:
         if: failure()
         run: python tools/send_telegram.py "⚠️ <b>The briefing failed.</b> Check the run in GitHub, Actions tab."
 
-      # Healthchecks.io -> ping on success, ping /fail on failure. Real pre/close sends only.
+      # Healthchecks.io -> ping on success, ping /fail on failure. Real pre/close/week sends only.
       # If the secret is not set, the step does nothing xd.
       - name: Ping Healthchecks (ok)
-        if: success() && steps.mode.outputs.dry == '' && (steps.mode.outputs.mode == 'pre' || steps.mode.outputs.mode == 'close')
+        if: success() && steps.mode.outputs.dry == '' && contains(fromJSON('["pre","close","week"]'), steps.mode.outputs.mode)
         env:
           MODE: ${{ steps.mode.outputs.mode }}
           HC_PRE_URL: ${{ secrets.HC_PRE_URL }}
           HC_CLOSE_URL: ${{ secrets.HC_CLOSE_URL }}
+          HC_WEEK_URL: ${{ secrets.HC_WEEK_URL }}
         run: |
-          if [ "$MODE" = "pre" ]; then url="$HC_PRE_URL"; else url="$HC_CLOSE_URL"; fi
+          case "$MODE" in
+            pre)   url="$HC_PRE_URL" ;;
+            close) url="$HC_CLOSE_URL" ;;
+            week)  url="$HC_WEEK_URL" ;;
+          esac
           [ -n "$url" ] && curl -fsS -m 10 --retry 3 "$url" > /dev/null || true
 
       - name: Ping Healthchecks (fail)
-        if: failure() && steps.mode.outputs.dry == '' && (steps.mode.outputs.mode == 'pre' || steps.mode.outputs.mode == 'close')
+        if: failure() && steps.mode.outputs.dry == '' && contains(fromJSON('["pre","close","week"]'), steps.mode.outputs.mode)
         env:
           MODE: ${{ steps.mode.outputs.mode }}
           HC_PRE_URL: ${{ secrets.HC_PRE_URL }}
           HC_CLOSE_URL: ${{ secrets.HC_CLOSE_URL }}
+          HC_WEEK_URL: ${{ secrets.HC_WEEK_URL }}
         run: |
-          if [ "$MODE" = "pre" ]; then url="$HC_PRE_URL"; else url="$HC_CLOSE_URL"; fi
+          case "$MODE" in
+            pre)   url="$HC_PRE_URL" ;;
+            close) url="$HC_CLOSE_URL" ;;
+            week)  url="$HC_WEEK_URL" ;;
+          esac
           [ -n "$url" ] && curl -fsS -m 10 --retry 3 "$url/fail" > /dev/null || true

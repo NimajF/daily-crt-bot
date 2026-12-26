@@ -1,6 +1,6 @@
 # 📈 Telegram Trading Bot
 
-A personal bot that sends the user a short market briefing on Telegram, twice a day.
+A personal bot that sends the user a short market briefing on Telegram: twice a day from Monday to Friday, and once on Sunday.
 
 Covers **NQ · BTC · DXY · Gold**.
 
@@ -8,6 +8,7 @@ Covers **NQ · BTC · DXY · Gold**.
 
 - **17:15 NY (close):** how the day closed, key levels, scenarios for the next session.
 - **09:00 NY (pre-open):** what Asia and London did, and the plan for the NY open.
+- **Sunday 18:15 NY (week ahead):** last week, the opening, the week's scenarios and Monday/Tuesday.
 
 Both include the day's high-impact news. Short messages, easy to scan.
 
